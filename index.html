@@ -1,9 +1,9 @@
-<!doctype html>
+!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>PunctureConnect Admin</title>
+<title>PunctureConnect Admin v3</title>
 <style>
 :root{--black:#000;--white:#fff;--dark:#222;--mid:#777;--light:#f2f2f2;--border:#e5e5e5}
 *{box-sizing:border-box}
@@ -33,399 +33,184 @@ input,select,textarea{border:1px solid var(--border);background:var(--light);bor
 
 </style>
 </head><body>
-<div id="root"><div class="login">Loading… (if this stays for more than 20 seconds, check your internet connection)</div></div>
+<div id="app"><div class="login">Starting… (v3, no downloads needed)</div></div>
 <script>
-function showError(m) { var r = document.getElementById('root'); r.innerHTML = '<div class="login"><h2>Something went wrong</h2><div class="err"></div></div>'; r.querySelector('.err').textContent = m; }
-window.onerror = function (msg, src, line) { showError(msg + (line ? ' (line ' + line + ')' : '')); };
-window.onunhandledrejection = function (e) { showError(String(e.reason && e.reason.message || e.reason)); };
-function loadScript(srcs) {
-  return new Promise(function (resolve, reject) {
-    var i = 0;
-    (function next() {
-      if (i >= srcs.length) return reject(new Error('Could not download ' + srcs[0]));
-      var s = document.createElement('script'); s.src = srcs[i++]; s.onload = resolve; s.onerror = next; document.head.appendChild(s);
-    })();
+window.onerror = function (m, s, l) { document.getElementById('app').innerHTML = '<div class="login"><h2>Something went wrong</h2><div class="err">' + m + ' (line ' + l + ')</div></div>'; };
+(function () {
+var VERSION = 'v3';
+function ls(k, v) { try { if (v === undefined) return localStorage.getItem(k); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} return null; }
+var $ = function (s) { return document.querySelector(s); };
+var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+var inr = function (n) { return '₹' + Number(n || 0).toLocaleString('en-IN'); };
+var when = function (t) { return t ? new Date(t).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' }) : ''; };
+var URL_ = ls('pc_url') || '', KEY = ls('pc_key') || '', S = null;
+try { S = JSON.parse(ls('pc_s') || 'null'); } catch (e) {}
+var tab = 'Overview', F = { shops: 'pending', pay: 'pending', cmp: 'open', req: '' };
+var TABS = ['Overview', 'Shops', 'Requests', 'Payments', 'Customers', 'Complaints', 'Settings'];
+
+// ---------- API ----------
+function saveSession(j) { S = { access_token: j.access_token, refresh_token: j.refresh_token, exp: Date.now() / 1000 + (j.expires_in || 3600) }; ls('pc_s', JSON.stringify(S)); }
+function authCall(grant, body) {
+  return fetch(URL_ + '/auth/v1/token?grant_type=' + grant, { method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error_description || j.msg || j.message || 'Login failed'); return j; }); });
+}
+function token() {
+  if (!S) return Promise.resolve(null);
+  if (S.exp > Date.now() / 1000 + 60) return Promise.resolve(S.access_token);
+  return authCall('refresh_token', { refresh_token: S.refresh_token }).then(function (j) { saveSession(j); return S.access_token; }).catch(function () { S = null; ls('pc_s', null); return null; });
+}
+function api(path, opt) {
+  opt = opt || {};
+  return token().then(function (t) {
+    var h = { apikey: KEY, Authorization: 'Bearer ' + (t || KEY), 'Content-Type': 'application/json' };
+    for (var k in (opt.headers || {})) h[k] = opt.headers[k];
+    return fetch(URL_ + path, { method: opt.method || 'GET', headers: h, body: opt.body ? JSON.stringify(opt.body) : undefined });
+  }).then(function (r) {
+    return r.text().then(function (txt) {
+      var j = null; try { j = txt ? JSON.parse(txt) : null; } catch (e) {}
+      if (!r.ok) throw new Error((j && (j.message || j.error_description || j.msg)) || ('HTTP ' + r.status));
+      return { data: j, range: r.headers.get('content-range') };
+    });
   });
 }
-function startApp() {
+var get = function (p) { return api('/rest/v1/' + p).then(function (r) { return r.data || []; }); };
+var rpc = function (n, b) { return api('/rest/v1/rpc/' + n, { method: 'POST', body: b || {} }); };
+var patch = function (t, q, b) { return api('/rest/v1/' + t + '?' + q, { method: 'PATCH', body: b }); };
+var count = function (q) { return api('/rest/v1/' + q + '&limit=1', { headers: { Prefer: 'count=exact' } }).then(function (r) { return +((r.range || '0/0').split('/')[1]) || 0; }); };
+function fail(e) { alert(e.message || e); }
 
-const { useState, useEffect, useCallback } = React;
-let SUPABASE_URL = '', SUPABASE_KEY = '';
-try {
-    SUPABASE_URL = localStorage.getItem('pc_url') || '';
-    SUPABASE_KEY = localStorage.getItem('pc_key') || '';
+// ---------- screens ----------
+function setup() {
+  $('#app').innerHTML = '<div class="login"><h2>Connect to Supabase</h2><input id="u" placeholder="Project URL (https://xxxx.supabase.co)"><input id="k" placeholder="anon public key"><button class="btn" data-a="savecfg">SAVE</button><div class="err">Saved on this device only. Use the anon public key, never the service_role key.</div></div>';
 }
-catch (e) { }
-const sb = SUPABASE_URL ? supabase.createClient(SUPABASE_URL, SUPABASE_KEY) : null;
-const inr = n => '₹' + Number(n || 0).toLocaleString('en-IN');
-const when = t => (t ? new Date(t).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' }) : '');
-function useData(fn, deps = [], every = 20000) {
-    const [data, setData] = useState(null);
-    const run = useCallback(async () => { try {
-        setData(await fn());
-    }
-    catch (e) {
-        alert(e.message);
-    } }, deps); // eslint-disable-line
-    useEffect(() => { run(); if (!every)
-        return; const t = setInterval(run, every); return () => clearInterval(t); }, [run]);
-    return [data, run];
+function loginScreen(msg) {
+  $('#app').innerHTML = '<div class="login"><h2>PunctureConnect Admin</h2><div class="err">' + esc(msg || '') + '</div><input id="em" type="email" placeholder="Email"><input id="pw" type="password" placeholder="Password"><button class="btn" data-a="login">SIGN IN</button><a href="#" class="err" data-a="resetcfg">Change Supabase project</a><div class="err">' + VERSION + '</div></div>';
 }
-const act = async (p, reload) => { const { error } = await p; if (error)
-    alert(error.message);
-else
-    reload?.(); };
-const openFile = async (bucket, path) => {
-    if (!path)
-        return alert('No file');
-    const { data, error } = await sb.storage.from(bucket).createSignedUrl(path, 300);
-    if (error)
-        return alert(error.message);
-    if (!window.open(data.signedUrl, '_blank'))
-        location.href = data.signedUrl;
+function shell() {
+  $('#app').innerHTML = '<div class="shell"><nav class="side"><h1>PunctureConnect</h1>' + TABS.map(function (t) { return '<button data-a="tab" data-v="' + t + '" class="' + (t === tab ? 'on' : '') + '">' + t + '</button>'; }).join('') + '<button data-a="logout">Sign out</button></nav><main class="main"><h2>' + tab + ' <button class="btn alt" data-a="refresh">Refresh</button></h2><div id="main">Loading…</div></main></div>';
+  views[tab]().then(function (h) { $('#main').innerHTML = h; }).catch(function (e) { $('#main').innerHTML = '<p class="err">' + esc(e.message) + '</p>'; });
+}
+function start() {
+  if (!URL_ || !KEY) return setup();
+  if (!S) return loginScreen();
+  get('admin_users?select=id').then(function (r) { r.length ? shell() : loginScreen('This account is not an admin.'); }).catch(function (e) { loginScreen(e.message); });
+}
+
+// ---------- views ----------
+var stat = function (v, l) { return '<div class="card"><b>' + v + '</b><span>' + l + '</span></div>'; };
+var empty = function (m) { return '<p class="err">' + m + '</p>'; };
+var filters = function (key, list) { return '<div class="row">' + list.map(function (s) { return '<button class="btn' + (F[key] === s ? '' : ' alt') + '" data-a="filter" data-k="' + key + '" data-v="' + s + '">' + s + '</button>'; }).join('') + '</div>'; };
+var views = {
+  Overview: function () {
+    return Promise.all([count('shops?select=id&approval_status=eq.pending'), count('shops?select=id&approval_status=eq.approved'), count('customers?select=id'),
+      count('repair_requests?select=id&status=in.(accepted,on_the_way,arrived,in_progress)'), count('payments?select=id&status=eq.pending'), count('complaints?select=id&status=eq.open'),
+      get('repair_requests?select=status&order=created_at.desc&limit=1000'), get('platform_commissions?select=service_amount,commission_amount,paid_amount,shops(name)&limit=5000')]).then(function (a) {
+      var by = {}; a[6].forEach(function (r) { by[r.status] = (by[r.status] || 0) + 1; });
+      var max = Math.max.apply(null, [1].concat(Object.keys(by).map(function (k) { return by[k]; })));
+      var rev = 0, fee = 0, paid = 0, top = {};
+      a[7].forEach(function (c) { rev += +c.service_amount; fee += +c.commission_amount; paid += +c.paid_amount; var n = (c.shops && c.shops.name) || '?'; top[n] = top[n] || { j: 0, r: 0 }; top[n].j++; top[n].r += +c.service_amount; });
+      return '<div class="cards">' + stat(a[3], 'Active jobs') + stat(a[0], 'Shops awaiting approval') + stat(a[1], 'Approved shops') + stat(a[2], 'Customers') + stat(a[4], 'Payments to verify') + stat(a[5], 'Open complaints') + '</div>' +
+        '<h3>Revenue</h3><div class="cards">' + stat(inr(rev), 'Service revenue') + stat(inr(fee), 'Commission earned') + stat(inr(paid), 'Commission collected') + stat(inr(fee - paid), 'Commission outstanding') + '</div>' +
+        '<h3>Requests by status</h3>' + Object.keys(by).map(function (k) { return '<div class="row"><span style="width:140px">' + esc(k.replace(/_/g, ' ')) + '</span><div class="barbg"><div class="bar" style="width:' + by[k] / max * 100 + '%"></div></div><b>' + by[k] + '</b></div>'; }).join('') +
+        '<h3>Top shops</h3><table><thead><tr><th>Shop</th><th>Jobs</th><th>Revenue</th></tr></thead><tbody>' + Object.keys(top).sort(function (x, y) { return top[y].r - top[x].r; }).slice(0, 10).map(function (n) { return '<tr><td>' + esc(n) + '</td><td>' + top[n].j + '</td><td>' + inr(top[n].r) + '</td></tr>'; }).join('') + '</tbody></table>';
+    });
+  },
+  Shops: function () {
+    return get('shops?select=*,shop_owners(full_name,phone,id_document_url,business_document_url)&approval_status=eq.' + F.shops + '&order=created_at.desc').then(function (rows) {
+      return filters('shops', ['pending', 'approved', 'rejected', 'suspended']) + (rows.length ? '<table><thead><tr><th>Shop</th><th>Owner</th><th>Service</th><th>Documents</th><th></th></tr></thead><tbody>' + rows.map(function (s) {
+        var o = s.shop_owners || {};
+        return '<tr><td><b>' + esc(s.name) + '</b><br>' + esc(s.address) + '<br><span class="tag">' + (s.is_online ? 'online' : 'offline') + '</span> ★ ' + s.rating_avg + '</td><td>' + esc(o.full_name) + '<br>' + esc(o.phone) + '<br>UPI: ' + esc(s.upi_id || '-') + '</td><td>' + s.service_radius_m / 1000 + ' km<br>' + esc((s.vehicle_types || []).join(', ')) + '</td>' +
+          '<td><button class="btn alt" data-a="file" data-b="shop-docs" data-p="' + esc(o.id_document_url) + '">ID</button><button class="btn alt" data-a="file" data-b="shop-docs" data-p="' + esc(o.business_document_url) + '">Business</button></td><td>' +
+          (s.approval_status !== 'approved' ? '<button class="btn" data-a="shopset" data-id="' + s.id + '" data-v="approved">Approve</button>' : '') +
+          (s.approval_status === 'pending' ? '<button class="btn alt" data-a="shopset" data-id="' + s.id + '" data-v="rejected">Reject</button>' : '') +
+          (s.approval_status === 'approved' ? '<button class="btn alt" data-a="shopset" data-id="' + s.id + '" data-v="suspended">Suspend</button>' : '') + '</td></tr>';
+      }).join('') + '</tbody></table>' : empty('No ' + F.shops + ' shops.'));
+    });
+  },
+  Requests: function () {
+    var q = 'repair_requests?select=id,booking_id,customer_name,customer_phone,vehicle_type,status,created_at,final_amount,shops(name)&order=created_at.desc&limit=100' + (F.req ? '&status=eq.' + F.req : '');
+    return Promise.all([get(q), get('shops?select=id,name&approval_status=eq.approved')]).then(function (a) {
+      var opts = '<option value="">Assign…</option>' + a[1].map(function (s) { return '<option value="' + s.id + '">' + esc(s.name) + '</option>'; }).join('');
+      var sts = ['submitted', 'finding_shop', 'accepted', 'on_the_way', 'arrived', 'in_progress', 'completed', 'cancelled', 'no_shop_available'];
+      return '<div class="row"><select data-c="reqfilter"><option value="">All statuses</option>' + sts.map(function (s) { return '<option' + (F.req === s ? ' selected' : '') + '>' + s + '</option>'; }).join('') + '</select></div>' +
+        (a[0].length ? '<table><thead><tr><th>Booking</th><th>Customer</th><th>Vehicle</th><th>Status</th><th>Shop</th><th>Amount</th><th>Created</th></tr></thead><tbody>' + a[0].map(function (r) {
+          var open = ['submitted', 'finding_shop', 'no_shop_available'].indexOf(r.status) > -1;
+          return '<tr><td><b>' + esc(r.booking_id) + '</b></td><td>' + esc(r.customer_name) + '<br>' + esc(r.customer_phone) + '</td><td>' + esc(r.vehicle_type) + '</td><td><span class="tag">' + esc(r.status.replace(/_/g, ' ')) + '</span></td><td>' + (r.shops ? esc(r.shops.name) : open ? '<select data-c="assign" data-id="' + r.id + '">' + opts + '</select>' : '-') + '</td><td>' + (r.final_amount ? inr(r.final_amount) : '-') + '</td><td>' + when(r.created_at) + '</td></tr>';
+        }).join('') + '</tbody></table>' : empty('No requests.'));
+    });
+  },
+  Payments: function () {
+    return Promise.all([get('payments?select=*,shops(name),repair_requests(booking_id)&status=eq.' + F.pay + '&order=created_at.desc&limit=100'), get('platform_commissions?select=commission_amount,paid_amount,shops(name)&status=in.(due,partial)')]).then(function (a) {
+      var m = {}; a[1].forEach(function (c) { var n = (c.shops && c.shops.name) || '?'; m[n] = (m[n] || 0) + (+c.commission_amount - +c.paid_amount); });
+      return filters('pay', ['pending', 'verified', 'failed', 'refunded', 'disputed']) + (a[0].length ? '<table><thead><tr><th>Reference</th><th>From</th><th>Amount</th><th>Method</th><th>Date</th><th></th></tr></thead><tbody>' + a[0].map(function (p) {
+        var b = function (act, v, label, alt) { return '<button class="btn' + (alt ? ' alt' : '') + '" data-a="' + act + '" data-id="' + p.id + '" data-v="' + (v || '') + '">' + label + '</button>'; };
+        return '<tr><td><b>' + esc(p.reference) + '</b></td><td>' + (p.payer_type === 'shop' ? 'Shop: ' + esc(p.shops && p.shops.name) : 'Customer · ' + esc(p.repair_requests && p.repair_requests.booking_id)) + '</td><td>' + inr(p.amount) + '</td><td>' + esc(p.method) + '</td><td>' + when(p.created_at) + '</td><td>' +
+          (p.proof_url ? '<button class="btn alt" data-a="file" data-b="payment-proofs" data-p="' + esc(p.proof_url) + '">Proof</button>' : '') +
+          (p.status === 'pending' ? b('verify', '', 'Verify') + b('paystat', 'failed', 'Reject', 1) : '') + (p.status === 'verified' ? b('paystat', 'refunded', 'Refund', 1) + b('paystat', 'disputed', 'Dispute', 1) : '') + (p.status === 'disputed' ? b('paystat', 'verified', 'Resolve') : '') + '</td></tr>';
+      }).join('') + '</tbody></table>' : empty('No ' + F.pay + ' payments.')) +
+        '<h3>Commission outstanding by shop</h3><table><tbody>' + Object.keys(m).map(function (n) { return '<tr><td>' + esc(n) + '</td><td>' + inr(m[n]) + '</td></tr>'; }).join('') + '</tbody></table>';
+    });
+  },
+  Customers: function () {
+    return get('customers?select=*&order=created_at.desc&limit=200').then(function (rows) {
+      return '<table><thead><tr><th>Name</th><th>Phone</th><th>Joined</th><th>Status</th><th></th></tr></thead><tbody>' + rows.map(function (c) {
+        return '<tr><td>' + esc(c.full_name) + '</td><td>' + esc(c.phone) + '</td><td>' + when(c.created_at) + '</td><td><span class="tag">' + c.status + '</span></td><td><button class="btn alt" data-a="custset" data-id="' + c.id + '" data-v="' + (c.status === 'active' ? 'suspended' : 'active') + '">' + (c.status === 'active' ? 'Suspend' : 'Reactivate') + '</button></td></tr>'; }).join('') + '</tbody></table>';
+    });
+  },
+  Complaints: function () {
+    return get('complaints?select=*,repair_requests(booking_id)&status=eq.' + F.cmp + '&order=created_at.desc').then(function (rows) {
+      return filters('cmp', ['open', 'resolved', 'rejected']) + (rows.length ? rows.map(function (c) {
+        return '<div class="card" style="margin-bottom:12px"><span class="tag">' + esc(c.kind) + '</span> <span class="err">' + esc((c.repair_requests && c.repair_requests.booking_id) || 'no booking') + ' · ' + when(c.created_at) + '</span><p>' + esc(c.message) + '</p>' +
+          (c.status === 'open' ? '<div class="row"><input id="note-' + c.id + '" style="flex:1" placeholder="Reply / note to user"><button class="btn" data-a="cmpset" data-id="' + c.id + '" data-v="resolved">Resolve</button><button class="btn alt" data-a="cmpset" data-id="' + c.id + '" data-v="rejected">Reject</button></div>' : '<p class="err">Note: ' + esc(c.admin_note || '-') + '</p>') + '</div>';
+      }).join('') : empty('Nothing here.'));
+    });
+  },
+  Settings: function () {
+    return get('app_settings?select=*').then(function (rows) {
+      var s = {}; rows.forEach(function (r) { s[r.key] = r.value; });
+      var L = { commission_pct: 'Platform commission (%)', offer_timeout_seconds: 'Shop response time (seconds)', offer_batch_size: 'Shops offered per round', max_search_radius_m: 'Max search radius (metres)', max_active_jobs: 'Max active jobs per shop' };
+      var u = s.platform_upi || { upi_id: '', name: 'PunctureConnect' };
+      return '<div style="max-width:480px">' + Object.keys(L).map(function (k) { return '<div class="row"><label style="flex:1">' + L[k] + '</label><input data-s="' + k + '" style="width:120px" type="number" value="' + esc(s[k]) + '"></div>'; }).join('') +
+        '<h3>Platform UPI account</h3><div class="row"><input id="upi_id" style="flex:1" placeholder="UPI ID" value="' + esc(u.upi_id) + '"></div><div class="row"><input id="upi_name" style="flex:1" placeholder="Display name" value="' + esc(u.name) + '"></div><button class="btn" data-a="savesettings">SAVE SETTINGS</button></div>';
+    });
+  }
 };
-const Stat = ({ v, l }) => React.createElement("div", { className: "card" },
-    React.createElement("b", null, v),
-    React.createElement("span", null, l));
-const Loading = () => React.createElement("p", { className: "err" }, "Loading\u2026");
-// ───────── OVERVIEW + ANALYTICS ─────────
-function Overview() {
-    const [d] = useData(async () => {
-        const c = (q) => q.then(r => r.count || 0);
-        const head = t => sb.from(t).select('*', { count: 'exact', head: true });
-        const [pendingShops, activeShops, customers, activeJobs, pendingPay, openCmp] = await Promise.all([
-            c(head('shops').eq('approval_status', 'pending')), c(head('shops').eq('approval_status', 'approved')), c(head('customers')),
-            c(head('repair_requests').in('status', ['accepted', 'on_the_way', 'arrived', 'in_progress'])),
-            c(head('payments').eq('status', 'pending')), c(head('complaints').eq('status', 'open'))
-        ]);
-        const { data: reqs } = await sb.from('repair_requests').select('status').order('created_at', { ascending: false }).limit(1000);
-        const { data: com } = await sb.from('platform_commissions').select('service_amount,commission_amount,paid_amount,shops(name)').limit(5000);
-        return { pendingShops, activeShops, customers, activeJobs, pendingPay, openCmp, reqs: reqs || [], com: com || [] };
-    });
-    if (!d)
-        return React.createElement(Loading, null);
-    const by = {};
-    d.reqs.forEach(r => (by[r.status] = (by[r.status] || 0) + 1));
-    const max = Math.max(1, ...Object.values(by));
-    const rev = d.com.reduce((a, c) => a + +c.service_amount, 0), fee = d.com.reduce((a, c) => a + +c.commission_amount, 0), paid = d.com.reduce((a, c) => a + +c.paid_amount, 0);
-    const top = {};
-    d.com.forEach(c => { const n = c.shops?.name || '?'; top[n] = top[n] || { jobs: 0, rev: 0 }; top[n].jobs++; top[n].rev += +c.service_amount; });
-    return React.createElement(React.Fragment, null,
-        React.createElement("div", { className: "cards" },
-            React.createElement(Stat, { v: d.activeJobs, l: "Active jobs" }),
-            React.createElement(Stat, { v: d.pendingShops, l: "Shops awaiting approval" }),
-            React.createElement(Stat, { v: d.activeShops, l: "Approved shops" }),
-            React.createElement(Stat, { v: d.customers, l: "Customers" }),
-            React.createElement(Stat, { v: d.pendingPay, l: "Payments to verify" }),
-            React.createElement(Stat, { v: d.openCmp, l: "Open complaints" })),
-        React.createElement("h3", null, "Revenue"),
-        React.createElement("div", { className: "cards" },
-            React.createElement(Stat, { v: inr(rev), l: "Service revenue (all shops)" }),
-            React.createElement(Stat, { v: inr(fee), l: "Platform commission earned" }),
-            React.createElement(Stat, { v: inr(paid), l: "Commission collected" }),
-            React.createElement(Stat, { v: inr(fee - paid), l: "Commission outstanding" })),
-        React.createElement("h3", null, "Requests by status (last 1000)"),
-        Object.entries(by).map(([k, v]) => React.createElement("div", { className: "row", key: k },
-            React.createElement("span", { style: { width: 140 } }, k.replaceAll('_', ' ')),
-            React.createElement("div", { className: "barbg" },
-                React.createElement("div", { className: "bar", style: { width: (v / max * 100) + '%' } })),
-            React.createElement("b", null, v))),
-        React.createElement("h3", null, "Top shops"),
-        React.createElement("table", null,
-            React.createElement("thead", null,
-                React.createElement("tr", null,
-                    React.createElement("th", null, "Shop"),
-                    React.createElement("th", null, "Jobs"),
-                    React.createElement("th", null, "Revenue"))),
-            React.createElement("tbody", null, Object.entries(top).sort((a, b) => b[1].rev - a[1].rev).slice(0, 10).map(([n, v]) => React.createElement("tr", { key: n },
-                React.createElement("td", null, n),
-                React.createElement("td", null, v.jobs),
-                React.createElement("td", null, inr(v.rev)))))));
-}
-// ───────── SHOPS ─────────
-function Shops() {
-    const [f, setF] = useState('pending');
-    const [rows, reload] = useData(async () => (await sb.from('shops').select('*, shop_owners(full_name,phone,id_document_url,business_document_url)')
-        .eq('approval_status', f).order('created_at', { ascending: false })).data || [], [f]);
-    const set = (id, s) => act(sb.rpc('admin_set_shop_status', { p_shop: id, p_status: s }), reload);
-    return React.createElement(React.Fragment, null,
-        React.createElement("div", { className: "row" }, ['pending', 'approved', 'rejected', 'suspended'].map(s => React.createElement("button", { key: s, className: 'btn' + (s === f ? '' : ' alt'), onClick: () => setF(s) }, s))),
-        !rows ? React.createElement(Loading, null) : React.createElement("table", null,
-            React.createElement("thead", null,
-                React.createElement("tr", null,
-                    React.createElement("th", null, "Shop"),
-                    React.createElement("th", null, "Owner"),
-                    React.createElement("th", null, "Service"),
-                    React.createElement("th", null, "Rating"),
-                    React.createElement("th", null, "Documents"),
-                    React.createElement("th", null))),
-            React.createElement("tbody", null, rows.map(s => React.createElement("tr", { key: s.id },
-                React.createElement("td", null,
-                    React.createElement("b", null, s.name),
-                    React.createElement("br", null),
-                    s.address,
-                    React.createElement("br", null),
-                    React.createElement("span", { className: "tag" }, s.is_online ? 'online' : 'offline')),
-                React.createElement("td", null,
-                    s.shop_owners?.full_name,
-                    React.createElement("br", null),
-                    s.shop_owners?.phone,
-                    React.createElement("br", null),
-                    "UPI: ",
-                    s.upi_id || '-'),
-                React.createElement("td", null,
-                    s.service_radius_m / 1000,
-                    " km",
-                    React.createElement("br", null),
-                    s.vehicle_types?.join(', ')),
-                React.createElement("td", null,
-                    "\u2605 ",
-                    s.rating_avg,
-                    " (",
-                    s.rating_count,
-                    ")"),
-                React.createElement("td", null,
-                    React.createElement("button", { className: "btn alt", onClick: () => openFile('shop-docs', s.shop_owners?.id_document_url) }, "ID"),
-                    React.createElement("button", { className: "btn alt", onClick: () => openFile('shop-docs', s.shop_owners?.business_document_url) }, "Business")),
-                React.createElement("td", null,
-                    s.approval_status !== 'approved' && React.createElement("button", { className: "btn", onClick: () => set(s.id, 'approved') }, "Approve"),
-                    s.approval_status === 'pending' && React.createElement("button", { className: "btn alt", onClick: () => set(s.id, 'rejected') }, "Reject"),
-                    s.approval_status === 'approved' && React.createElement("button", { className: "btn alt", onClick: () => confirm('Suspend this shop?') && set(s.id, 'suspended') }, "Suspend")))))),
-        rows?.length === 0 && React.createElement("p", { className: "err" },
-            "No ",
-            f,
-            " shops."));
-}
-// ───────── REQUESTS ─────────
-function Requests() {
-    const [f, setF] = useState('');
-    const [rows, reload] = useData(async () => {
-        let q = sb.from('repair_requests').select('id,booking_id,customer_name,customer_phone,vehicle_type,status,created_at,final_amount,shops(name)').order('created_at', { ascending: false }).limit(100);
-        if (f)
-            q = q.eq('status', f);
-        return (await q).data || [];
-    }, [f], 8000);
-    const [shops] = useData(async () => (await sb.from('shops').select('id,name').eq('approval_status', 'approved')).data || [], [], 0);
-    const assign = (id, shop) => shop && confirm('Assign this job to the selected shop?') && act(sb.rpc('admin_assign_request', { p_request: id, p_shop: shop }), reload);
-    return React.createElement(React.Fragment, null,
-        React.createElement("div", { className: "row" },
-            React.createElement("select", { value: f, onChange: e => setF(e.target.value) },
-                React.createElement("option", { value: "" }, "All statuses"),
-                ['submitted', 'finding_shop', 'accepted', 'on_the_way', 'arrived', 'in_progress', 'completed', 'cancelled', 'no_shop_available'].map(s => React.createElement("option", { key: s }, s))),
-            React.createElement("button", { className: "btn alt", onClick: reload }, "Refresh")),
-        !rows ? React.createElement(Loading, null) : React.createElement("table", null,
-            React.createElement("thead", null,
-                React.createElement("tr", null,
-                    React.createElement("th", null, "Booking"),
-                    React.createElement("th", null, "Customer"),
-                    React.createElement("th", null, "Vehicle"),
-                    React.createElement("th", null, "Status"),
-                    React.createElement("th", null, "Shop"),
-                    React.createElement("th", null, "Amount"),
-                    React.createElement("th", null, "Created"))),
-            React.createElement("tbody", null, rows.map(r => React.createElement("tr", { key: r.id },
-                React.createElement("td", null,
-                    React.createElement("b", null, r.booking_id)),
-                React.createElement("td", null,
-                    r.customer_name,
-                    React.createElement("br", null),
-                    r.customer_phone),
-                React.createElement("td", null, r.vehicle_type),
-                React.createElement("td", null,
-                    React.createElement("span", { className: "tag" }, r.status.replaceAll('_', ' '))),
-                React.createElement("td", null, r.shops?.name || (['submitted', 'finding_shop', 'no_shop_available'].includes(r.status)
-                    ? React.createElement("select", { defaultValue: "", onChange: e => assign(r.id, e.target.value) },
-                        React.createElement("option", { value: "" }, "Assign\u2026"),
-                        shops?.map(s => React.createElement("option", { key: s.id, value: s.id }, s.name))) : '-')),
-                React.createElement("td", null, r.final_amount ? inr(r.final_amount) : '-'),
-                React.createElement("td", null, when(r.created_at)))))));
-}
-// ───────── PAYMENTS, COMMISSIONS, REFUNDS ─────────
-function Payments() {
-    const [f, setF] = useState('pending');
-    const [rows, reload] = useData(async () => (await sb.from('payments').select('*, shops(name), repair_requests(booking_id)').eq('status', f).order('created_at', { ascending: false }).limit(100)).data || [], [f]);
-    const [dues] = useData(async () => {
-        const { data } = await sb.from('platform_commissions').select('shop_id,commission_amount,paid_amount,shops(name)').in('status', ['due', 'partial']);
-        const m = {};
-        (data || []).forEach(c => { const n = c.shops?.name || '?'; m[n] = (m[n] || 0) + (+c.commission_amount - +c.paid_amount); });
-        return Object.entries(m).sort((a, b) => b[1] - a[1]);
-    });
-    const setStatus = (id, status) => act(sb.from('payments').update({ status }).eq('id', id), reload);
-    return React.createElement(React.Fragment, null,
-        React.createElement("div", { className: "row" }, ['pending', 'verified', 'failed', 'refunded', 'disputed'].map(s => React.createElement("button", { key: s, className: 'btn' + (s === f ? '' : ' alt'), onClick: () => setF(s) }, s))),
-        !rows ? React.createElement(Loading, null) : React.createElement("table", null,
-            React.createElement("thead", null,
-                React.createElement("tr", null,
-                    React.createElement("th", null, "Reference"),
-                    React.createElement("th", null, "From"),
-                    React.createElement("th", null, "Amount"),
-                    React.createElement("th", null, "Method"),
-                    React.createElement("th", null, "Date"),
-                    React.createElement("th", null))),
-            React.createElement("tbody", null, rows.map(p => React.createElement("tr", { key: p.id },
-                React.createElement("td", null,
-                    React.createElement("b", null, p.reference)),
-                React.createElement("td", null, p.payer_type === 'shop' ? 'Shop: ' + (p.shops?.name || '') : 'Customer · ' + (p.repair_requests?.booking_id || '')),
-                React.createElement("td", null, inr(p.amount)),
-                React.createElement("td", null, p.method),
-                React.createElement("td", null, when(p.created_at)),
-                React.createElement("td", null,
-                    p.proof_url && React.createElement("button", { className: "btn alt", onClick: () => openFile('payment-proofs', p.proof_url) }, "Proof"),
-                    p.status === 'pending' && React.createElement(React.Fragment, null,
-                        React.createElement("button", { className: "btn", onClick: () => act(sb.rpc('verify_payment', { p_payment: p.id }), reload) }, "Verify"),
-                        React.createElement("button", { className: "btn alt", onClick: () => setStatus(p.id, 'failed') }, "Reject")),
-                    p.status === 'verified' && React.createElement(React.Fragment, null,
-                        React.createElement("button", { className: "btn alt", onClick: () => confirm('Mark as refunded?') && setStatus(p.id, 'refunded') }, "Refund"),
-                        React.createElement("button", { className: "btn alt", onClick: () => setStatus(p.id, 'disputed') }, "Dispute")),
-                    p.status === 'disputed' && React.createElement("button", { className: "btn", onClick: () => setStatus(p.id, 'verified') }, "Resolve")))))),
-        React.createElement("h3", null, "Commission outstanding by shop"),
-        React.createElement("table", null,
-            React.createElement("tbody", null, (dues || []).map(([n, v]) => React.createElement("tr", { key: n },
-                React.createElement("td", null, n),
-                React.createElement("td", null, inr(v)))))));
-}
-// ───────── CUSTOMERS ─────────
-function Customers() {
-    const [rows, reload] = useData(async () => (await sb.from('customers').select('*').order('created_at', { ascending: false }).limit(200)).data || []);
-    return !rows ? React.createElement(Loading, null) : React.createElement("table", null,
-        React.createElement("thead", null,
-            React.createElement("tr", null,
-                React.createElement("th", null, "Name"),
-                React.createElement("th", null, "Phone"),
-                React.createElement("th", null, "Joined"),
-                React.createElement("th", null, "Status"),
-                React.createElement("th", null))),
-        React.createElement("tbody", null, rows.map(c => React.createElement("tr", { key: c.id },
-            React.createElement("td", null, c.full_name),
-            React.createElement("td", null, c.phone),
-            React.createElement("td", null, when(c.created_at)),
-            React.createElement("td", null,
-                React.createElement("span", { className: "tag" }, c.status)),
-            React.createElement("td", null,
-                React.createElement("button", { className: "btn alt", onClick: () => act(sb.from('customers').update({ status: c.status === 'active' ? 'suspended' : 'active' }).eq('id', c.id), reload) }, c.status === 'active' ? 'Suspend' : 'Reactivate'))))));
-}
-// ───────── COMPLAINTS / REFUND REQUESTS ─────────
-function Complaints() {
-    const [f, setF] = useState('open');
-    const [rows, reload] = useData(async () => (await sb.from('complaints').select('*, repair_requests(booking_id)').eq('status', f).order('created_at', { ascending: false })).data || [], [f]);
-    const [notes, setNotes] = useState({});
-    return React.createElement(React.Fragment, null,
-        React.createElement("div", { className: "row" }, ['open', 'resolved', 'rejected'].map(s => React.createElement("button", { key: s, className: 'btn' + (s === f ? '' : ' alt'), onClick: () => setF(s) }, s))),
-        !rows ? React.createElement(Loading, null) : rows.map(c => React.createElement("div", { className: "card", key: c.id, style: { marginBottom: 12 } },
-            React.createElement("span", { className: "tag" }, c.kind),
-            " ",
-            React.createElement("span", { className: "err" },
-                c.repair_requests?.booking_id || 'no booking',
-                " \u00B7 ",
-                when(c.created_at)),
-            React.createElement("p", null, c.message),
-            c.status === 'open' ? React.createElement("div", { className: "row" },
-                React.createElement("input", { style: { flex: 1 }, placeholder: "Reply / note to user", value: notes[c.id] || '', onChange: e => setNotes({ ...notes, [c.id]: e.target.value }) }),
-                React.createElement("button", { className: "btn", onClick: () => act(sb.from('complaints').update({ status: 'resolved', admin_note: notes[c.id] || null }).eq('id', c.id), reload) }, "Resolve"),
-                React.createElement("button", { className: "btn alt", onClick: () => act(sb.from('complaints').update({ status: 'rejected', admin_note: notes[c.id] || null }).eq('id', c.id), reload) }, "Reject"))
-                : React.createElement("p", { className: "err" },
-                    "Note: ",
-                    c.admin_note || '-'))),
-        rows?.length === 0 && React.createElement("p", { className: "err" }, "Nothing here."));
-}
-// ───────── SETTINGS: commission, assignment, platform UPI ─────────
-const LABELS = { commission_pct: 'Platform commission (%)', offer_timeout_seconds: 'Shop response time (seconds)', offer_batch_size: 'Shops offered per round',
-    max_search_radius_m: 'Max search radius (metres)', max_active_jobs: 'Max active jobs per shop' };
-function Settings() {
-    const [s, reload] = useData(async () => Object.fromEntries(((await sb.from('app_settings').select('*')).data || []).map(r => [r.key, r.value])), [], 0);
-    const [vals, setVals] = useState({}), [upi, setUpi] = useState(null);
-    useEffect(() => { if (s) {
-        setVals(Object.fromEntries(Object.keys(LABELS).map(k => [k, s[k]])));
-        setUpi(s.platform_upi || { upi_id: '', name: 'PunctureConnect' });
-    } }, [s]);
-    const save = async () => {
-        const rows = [...Object.entries(vals).map(([key, v]) => ({ key, value: Number(v) })), { key: 'platform_upi', value: upi }];
-        const { error } = await sb.from('app_settings').upsert(rows);
-        error ? alert(error.message) : (alert('Saved'), reload());
-    };
-    if (!s || !upi)
-        return React.createElement(Loading, null);
-    return React.createElement("div", { style: { maxWidth: 480 } },
-        Object.entries(LABELS).map(([k, l]) => React.createElement("div", { className: "row", key: k },
-            React.createElement("label", { style: { flex: 1 } }, l),
-            React.createElement("input", { style: { width: 120 }, type: "number", value: vals[k] ?? '', onChange: e => setVals({ ...vals, [k]: e.target.value }) }))),
-        React.createElement("h3", null, "Platform UPI account (shops pay commission here)"),
-        React.createElement("div", { className: "row" },
-            React.createElement("input", { style: { flex: 1 }, placeholder: "UPI ID", value: upi.upi_id, onChange: e => setUpi({ ...upi, upi_id: e.target.value }) })),
-        React.createElement("div", { className: "row" },
-            React.createElement("input", { style: { flex: 1 }, placeholder: "Display name", value: upi.name, onChange: e => setUpi({ ...upi, name: e.target.value }) })),
-        React.createElement("button", { className: "btn", onClick: save }, "SAVE SETTINGS"));
-}
-const TABS = { Overview, Shops, Requests, Payments, Customers, Complaints, Settings };
-function Setup() {
-    const [u, setU] = useState(''), [k, setK] = useState('');
-    const save = () => {
-        if (!/^https:\/\/.+/.test(u.trim()) || k.trim().length < 20)
-            return alert('Enter the https:// project URL and the anon public key');
-        localStorage.setItem('pc_url', u.trim().replace(/\/$/, ''));
-        localStorage.setItem('pc_key', k.trim());
-        location.reload();
-    };
-    return React.createElement("div", { className: "login" },
-        React.createElement("h2", null, "Connect to Supabase"),
-        React.createElement("input", { placeholder: "Project URL (https://xxxx.supabase.co)", value: u, onChange: e => setU(e.target.value) }),
-        React.createElement("input", { placeholder: "anon public key", value: k, onChange: e => setK(e.target.value) }),
-        React.createElement("button", { className: "btn", onClick: save }, "SAVE"),
-        React.createElement("div", { className: "err" }, "Saved on this device only. Use the anon public key, never the service_role key."));
-}
-function App() {
-    const [state, setState] = useState('loading');
-    const [tab, setTab] = useState('Overview');
-    const [email, setEmail] = useState(''), [pw, setPw] = useState(''), [err, setErr] = useState('');
-    async function check() {
-        const { data: { session } } = await sb.auth.getSession();
-        if (!session)
-            return setState('out');
-        const { data } = await sb.from('admin_users').select('id').maybeSingle();
-        setState(data ? 'ok' : 'denied');
-    }
-    useEffect(() => {
-        check();
-        const { data } = sb.auth.onAuthStateChange(() => check());
-        return () => data.subscription.unsubscribe();
-    }, []);
-    async function login(e) {
-        e.preventDefault();
-        setErr('');
-        const { error } = await sb.auth.signInWithPassword({ email, password: pw });
-        if (error)
-            setErr(error.message);
-    }
-    if (state === 'loading')
-        return React.createElement("div", { className: "login" }, "Loading\u2026");
-    if (state !== 'ok')
-        return (React.createElement("form", { className: "login", onSubmit: login },
-            React.createElement("h2", null, "PunctureConnect Admin"),
-            state === 'denied' && React.createElement("div", { className: "err" },
-                "This account is not an admin. ",
-                React.createElement("a", { href: "#", onClick: () => sb.auth.signOut() }, "Sign out")),
-            React.createElement("input", { placeholder: "Email", type: "email", value: email, onChange: e => setEmail(e.target.value) }),
-            React.createElement("input", { placeholder: "Password", type: "password", value: pw, onChange: e => setPw(e.target.value) }),
-            React.createElement("button", { className: "btn" }, "SIGN IN"),
-            err && React.createElement("div", { className: "err" }, err),
-            React.createElement("a", { href: "#", className: "err", onClick: () => { localStorage.removeItem('pc_url'); localStorage.removeItem('pc_key'); location.reload(); } }, "Change Supabase project")));
-    const Tab = TABS[tab];
-    return (React.createElement("div", { className: "shell" },
-        React.createElement("nav", { className: "side" },
-            React.createElement("h1", null, "PunctureConnect"),
-            Object.keys(TABS).map(t => React.createElement("button", { key: t, className: t === tab ? 'on' : '', onClick: () => setTab(t) }, t)),
-            React.createElement("button", { onClick: () => sb.auth.signOut() }, "Sign out")),
-        React.createElement("main", { className: "main" },
-            React.createElement("h2", null, tab),
-            React.createElement(Tab, null))));
-}
-ReactDOM.createRoot(document.getElementById('root')).render(SUPABASE_URL ? React.createElement(App, null) : React.createElement(Setup, null));
 
-}
-loadScript(["https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js","https://unpkg.com/react@18.3.1/umd/react.production.min.js"])
-  .then(function () { return loadScript(["https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js","https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"]); })
-  .then(function () { return loadScript(["https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js","https://unpkg.com/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"]); })
-  .then(startApp)
-  .catch(function (e) { showError(e.message); });
+// ---------- actions ----------
+var A = {
+  savecfg: function () { var u = $('#u').value.trim().replace(/\/$/, ''), k = $('#k').value.trim(); if (!/^https:\/\/.+/.test(u) || k.length < 20) return alert('Enter the https:// project URL and the anon public key'); ls('pc_url', u); ls('pc_key', k); URL_ = u; KEY = k; start(); },
+  resetcfg: function () { ls('pc_url', null); ls('pc_key', null); ls('pc_s', null); URL_ = KEY = ''; S = null; start(); },
+  login: function () { authCall('password', { email: $('#em').value.trim(), password: $('#pw').value }).then(function (j) { saveSession(j); start(); }).catch(function (e) { loginScreen(e.message); }); },
+  logout: function () { S = null; ls('pc_s', null); start(); },
+  tab: function (el) { tab = el.dataset.v; shell(); },
+  refresh: function () { shell(); },
+  filter: function (el) { F[el.dataset.k] = el.dataset.v; shell(); },
+  file: function (el) {
+    if (!el.dataset.p || el.dataset.p === 'null' || el.dataset.p === 'undefined') return alert('No file uploaded');
+    var w = window.open('', '_blank');
+    api('/storage/v1/object/sign/' + el.dataset.b + '/' + el.dataset.p, { method: 'POST', body: { expiresIn: 300 } }).then(function (r) {
+      var u = URL_ + '/storage/v1' + r.data.signedURL; if (w) w.location = u; else location.href = u;
+    }).catch(function (e) { if (w) w.close(); fail(e); });
+  },
+  shopset: function (el) { if (el.dataset.v === 'suspended' && !confirm('Suspend this shop?')) return; rpc('admin_set_shop_status', { p_shop: el.dataset.id, p_status:
+    verify: function (el) { rpc('verify_payment', { p_payment: el.dataset.id }).then(shell).catch(fail); },
+  paystat: function (el) { if (el.dataset.v === 'refunded' && !confirm('Mark as refunded?')) return; patch('payments', 'id=eq.' + el.dataset.id, { status: el.dataset.v }).then(shell).catch(fail); },
+  custset: function (el) { patch('customers', 'id=eq.' + el.dataset.id, { status: el.dataset.v }).then(shell).catch(fail); },
+  cmpset: function (el) { var n = $('#note-' + el.dataset.id).value; patch('complaints', 'id=eq.' + el.dataset.id, { status: el.dataset.v, admin_note: n || null }).then(shell).catch(fail); },
+  savesettings: function () {
+    var rows = [].map.call(document.querySelectorAll('[data-s]'), function (i) { return { key: i.dataset.s, value: Number(i.value) }; });
+    rows.push({ key: 'platform_upi', value: { upi_id: $('#upi_id').value.trim(), name: $('#upi_name').value.trim() } });
+    api('/rest/v1/app_settings', { method: 'POST', body: rows, headers: { Prefer: 'resolution=merge-duplicates' } }).then(function () { alert('Saved'); }).catch(fail);
+  }
+};
+document.addEventListener('click', function (e) { var el = e.target.closest('[data-a]'); if (!el || !A[el.dataset.a]) return; e.preventDefault(); A[el.dataset.a](el); });
+document.addEventListener('change', function (e) {
+  var el = e.target; if (!el.dataset || !el.dataset.c) return;
+  if (el.dataset.c === 'reqfilter') { F.req = el.value; shell(); }
+  if (el.dataset.c === 'assign' && el.value && confirm('Assign this job to the selected shop?')) rpc('admin_assign_request', { p_request: el.dataset.id, p_shop: el.value }).then(shell).catch(fail);
+});
+start();
+})();
+
 </script>
 </body></html>
