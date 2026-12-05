@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>PunctureConnect Admin</title>
+<style>
+:root{--black:#000;--white:#fff;--dark:#222;--mid:#777;--light:#f2f2f2;--border:#e5e5e5}
+*{box-sizing:border-box}
+body{margin:0;font-family:Inter,system-ui,sans-serif;color:var(--black);background:var(--white)}
+.shell{display:flex;min-height:100vh}
+.side{width:220px;background:var(--black);color:var(--white);padding:24px 14px;position:sticky;top:0;height:100vh}
+.side h1{font-size:18px;margin:0 8px 24px}
+.side button{display:block;width:100%;text-align:left;background:none;border:0;color:#bbb;padding:11px 12px;border-radius:12px;font-size:14px;cursor:pointer}
+.side button.on,.side button:hover{background:var(--dark);color:var(--white)}
+.main{flex:1;padding:32px;max-width:1200px;overflow-x:auto}
+h2{margin:0 0 20px;font-size:26px}h3{margin:28px 0 10px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin-bottom:8px}
+.card{border:1px solid var(--border);border-radius:16px;padding:18px;box-shadow:0 1px 3px rgba(0,0,0,.05);background:var(--white)}
+.card b{display:block;font-size:26px}.card span{color:var(--mid);font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;color:var(--mid);font-weight:500;padding:10px;border-bottom:1px solid var(--border)}
+td{padding:10px;border-bottom:1px solid var(--border);vertical-align:top}
+.btn{background:var(--black);color:var(--white);border:0;border-radius:10px;padding:7px 12px;font-size:13px;cursor:pointer;margin:2px 4px 2px 0}
+.btn.alt{background:var(--white);color:var(--black);border:1px solid var(--black)}
+.tag{background:var(--light);border-radius:8px;padding:3px 8px;font-size:12px}
+input,select,textarea{border:1px solid var(--border);background:var(--light);border-radius:10px;padding:9px 12px;font-size:14px}
+.row{display:flex;gap:10px;align-items:center;margin-bottom:14px;flex-wrap:wrap}
+.bar{height:10px;background:var(--black);border-radius:6px}.barbg{background:var(--light);border-radius:6px;flex:1}
+.login{max-width:340px;margin:15vh auto;display:flex;flex-direction:column;gap:12px}
+.login input,.login button{padding:14px}.err{color:var(--mid);font-size:13px}
+@media(max-width:800px){.shell{flex-direction:column}.side{width:100%;height:auto;position:static;display:flex;overflow-x:auto}.side h1{display:none}.side button{width:auto;white-space:nowrap}}
+
+</style>
+</head><body>
+<div id="root"><div class="login">Loading… (if this stays for more than 20 seconds, check your internet connection)</div></div>
+<script>
+function showError(m) { var r = document.getElementById('root'); r.innerHTML = '<div class="login"><h2>Something went wrong</h2><div class="err"></div></div>'; r.querySelector('.err').textContent = m; }
+window.onerror = function (msg, src, line) { showError(msg + (line ? ' (line ' + line + ')' : '')); };
+window.onunhandledrejection = function (e) { showError(String(e.reason && e.reason.message || e.reason)); };
+function loadScript(srcs) {
+  return new Promise(function (resolve, reject) {
+    var i = 0;
+    (function next() {
+      if (i >= srcs.length) return reject(new Error('Could not download ' + srcs[0]));
+      var s = document.createElement('script'); s.src = srcs[i++]; s.onload = resolve; s.onerror = next; document.head.appendChild(s);
+    })();
+  });
+}
+function startApp() {
+
+const { useState, useEffect, useCallback } = React;
+let SUPABASE_URL = '', SUPABASE_KEY = '';
+try {
+    SUPABASE_URL = localStorage.getItem('pc_url') || '';
+    SUPABASE_KEY = localStorage.getItem('pc_key') || '';
+}
+catch (e) { }
+const sb = SUPABASE_URL ? supabase.createClient(SUPABASE_URL, SUPABASE_KEY) : null;
+const inr = n => '₹' + Number(n || 0).toLocaleString('en-IN');
+const when = t => (t ? new Date(t).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' }) : '');
+function useData(fn, deps = [], every = 20000) {
+    const [data, setData] = useState(null);
+    const run = useCallback(async () => { try {
+        setData(await fn());
+    }
+    catch (e) {
+        alert(e.message);
+    } }, deps); // eslint-disable-line
+    useEffect(() => { run(); if (!every)
+        return; const t = setInterval(run, every); return () => clearInterval(t); }, [run]);
+    return [data, run];
+}
+const act = async (p, reload) => { const { error } = await p; if (error)
+    alert(error.message);
+else
+    reload?.(); };
+const openFile = async (bucket, path) => {
+    if (!path)
+        return alert('No file');
+    const { data, error } = await sb.storage.from(bucket).createSignedUrl(path, 300);
+    if (error)
+        return alert(error.message);
+    if (!window.open(data.signedUrl, '_blank'))
+        location.href = data.signedUrl;
+};
+const Stat = ({ v, l }) => React.createElement("div", { className: "card" },
+    React.createElement("b", null, v),
+    React.createElement("span", null, l));
+const Loading = () => React.createElement("p", { className: "err" }, "Loading\u2026");
+// ───────── OVERVIEW + ANALYTICS ─────────
+function Overview() {
+    const [d] = useData(async () => {
+        const c = (q) => q.then(r => r.count || 0);
+        const head = t => sb.from(t).select('*', { count: 'exact', head: true });
+        const [pendingShops, activeShops, customers, activeJobs, pendingPay, openCmp] = await Promise.all([
+            c(head('shops').eq('approval_status', 'pending')), c(head('shops').eq('approval_status', 'approved')), c(head('customers')),
+            c(head('repair_requests').in('status', ['accepted', 'on_the_way', 'arrived', 'in_progress'])),
+            c(head('payments').eq('status', 'pending')), c(head('complaints').eq('status', 'open'))
+        ]);
+        const { data: reqs } = await sb.from('repair_requests').select('status').order('created_at', { ascending: false }).limit(1000);
+        const { data: com } = await sb.from('platform_commissions').select('service_amount,commission_amount,paid_amount,shops(name)').limit(5000);
+        return { pendingShops, activeShops, customers, activeJobs, pendingPay, openCmp, reqs: reqs || [], com: com || [] };
+    });
+    if (!d)
+        return React.createElement(Loading, null);
+    const by = {};
+    d.reqs.forEach(r => (by[r.status] = (by[r.status] || 0) + 1));
+    const max = Math.max(1, ...Object.values(by));
+    const rev = d.com.reduce((a, c) => a + +c.service_amount, 0), fee = d.com.reduce((a, c) => a + +c.commission_amount, 0), paid = d.com.reduce((a, c) => a + +c.paid_amount, 0);
+    const top = {};
+    d.com.forEach(c => { const n = c.shops?.name || '?'; top[n] = top[n] || { jobs: 0, rev: 0 }; top[n].jobs++; top[n].rev += +c.service_amount; });
+    return React.createElement(React.Fragment, null,
+        React.createElement("div", { className: "cards" },
+            React.createElement(Stat, { v: d.activeJobs, l: "Active jobs" }),
+            React.createElement(Stat, { v: d.pendingShops, l: "Shops awaiting approval" }),
+            React.createElement(Stat, { v: d.activeShops, l: "Approved shops" }),
+            React.createElement(Stat, { v: d.customers, l: "Customers" }),
+            React.createElement(Stat, { v: d.pendingPay, l: "Payments to verify" }),
+            React.createElement(Stat, { v: d.openCmp, l: "Open complaints" })),
+        React.createElement("h3", null, "Revenue"),
+        React.createElement("div", { className: "cards" },
+            React.createElement(Stat, { v: inr(rev), l: "Service revenue (all shops)" }),
+            React.createElement(Stat, { v: inr(fee), l: "Platform commission earned" }),
+            React.createElement(Stat, { v: inr(paid), l: "Commission collected" }),
+            React.createElement(Stat, { v: inr(fee - paid), l: "Commission outstanding" })),
+        React.createElement("h3", null, "Requests by status (last 1000)"),
+        Object.entries(by).map(([k, v]) => React.createElement("div", { className: "row", key: k },
+            React.createElement("span", { style: { width: 140 } }, k.replaceAll('_', ' ')),
+            React.createElement("div", { className: "barbg" },
+                React.createElement("div", { className: "bar", style: { width: (v / max * 100) + '%' } })),
+            React.createElement("b", null, v))),
+        React.createElement("h3", null, "Top shops"),
+        React.createElement("table", null,
+            React.createElement("thead", null,
+                React.createElement("tr", null,
+                    React.createElement("th", null, "Shop"),
+                    React.createElement("th", null, "Jobs"),
+                    React.createElement("th", null, "Revenue"))),
+            React.createElement("tbody", null, Object.entries(top).sort((a, b) => b[1].rev - a[1].rev).slice(0, 10).map(([n, v]) => React.createElement("tr", { key: n },
+                React.createElement("td", null, n),
+                React.createElement("td", null, v.jobs),
+                React.createElement("td", null, inr(v.rev)))))));
+}
+// ───────── SHOPS ─────────
+function Shops() {
+    const [f, setF] = useState('pending');
+    const [rows, reload] = useData(async () => (await sb.from('shops').select('*, shop_owners(full_name,phone,id_document_url,business_document_url)')
+        .eq('approval_status', f).order('created_at', { ascending: false })).data || [], [f]);
+    const set = (id, s) => act(sb.rpc('admin_set_shop_status', { p_shop: id, p_status: s }), reload);
+    return React.createElement(React.Fragment, null,
+        React.createElement("div", { className: "row" }, ['pending', 'approved', 'rejected', 'suspended'].map(s => React.createElement("button", { key: s, className: 'btn' + (s === f ? '' : ' alt'), onClick: () => setF(s) }, s))),
+        !rows ? React.createElement(Loading, null) : React.createElement("table", null,
+            React.createElement("thead", null,
+                React.createElement("tr", null,
+                    React.createElement("th", null, "Shop"),
+                    React.createElement("th", null, "Owner"),
+                    React.createElement("th", null, "Service"),
+                    React.createElement("th", null, "Rating"),
+                    React.createElement("th", null, "Documents"),
+                    React.createElement("th", null))),
+            React.createElement("tbody", null, rows.map(s => React.createElement("tr", { key: s.id },
+                React.createElement("td", null,
+                    React.createElement("b", null, s.name),
+                    React.createElement("br", null),
+                    s.address,
+                    React.createElement("br", null),
+                    React.createElement("span", { className: "tag" }, s.is_online ? 'online' : 'offline')),
+                React.createElement("td", null,
+                    s.shop_owners?.full_name,
+                    React.createElement("br", null),
+                    s.shop_owners?.phone,
+                    React.createElement("br", null),
+                    "UPI: ",
+                    s.upi_id || '-'),
+                React.createElement("td", null,
+                    s.service_radius_m / 1000,
+                    " km",
+                    React.createElement("br", null),
+                    s.vehicle_types?.join(', ')),
+                React.createElement("td", null,
+                    "\u2605 ",
+                    s.rating_avg,
+                    " (",
+                    s.rating_count,
+                    ")"),
+                React.createElement("td", null,
+                    React.createElement("button", { className: "btn alt", onClick: () => openFile('shop-docs', s.shop_owners?.id_document_url) }, "ID"),
+                    React.createElement("button", { className: "btn alt", onClick: () => openFile('shop-docs', s.shop_owners?.business_document_url) }, "Business")),
+                React.createElement("td", null,
+                    s.approval_status !== 'approved' && React.createElement("button", { className: "btn", onClick: () => set(s.id, 'approved') }, "Approve"),
+                    s.approval_status === 'pending' && React.createElement("button", { className: "btn alt", onClick: () => set(s.id, 'rejected') }, "Reject"),
+                    s.approval_status === 'approved' && React.createElement("button", { className: "btn alt", onClick: () => confirm('Suspend this shop?') && set(s.id, 'suspended') }, "Suspend")))))),
+        rows?.length === 0 && React.createElement("p", { className: "err" },
+            "No ",
+            f,
+            " shops."));
+}
+// ───────── REQUESTS ─────────
+function Requests() {
+    const [f, setF] = useState('');
+    const [rows, reload] = useData(async () => {
+        let q = sb.from('repair_requests').select('id,booking_id,customer_name,customer_phone,vehicle_type,status,created_at,final_amount,shops(name)').order('created_at', { ascending: false }).limit(100);
+        if (f)
+            q = q.eq('status', f);
+        return (await q).data || [];
+    }, [f], 8000);
+    const [shops] = useData(async () => (await sb.from('shops').select('id,name').eq('approval_status', 'approved')).data || [], [], 0);
+    const assign = (id, shop) => shop && confirm('Assign this job to the selected shop?') && act(sb.rpc('admin_assign_request', { p_request: id, p_shop: shop }), reload);
+    return React.createElement(React.Fragment, null,
+        React.createElement("div", { className: "row" },
+            React.createElement("select", { value: f, onChange: e => setF(e.target.value) },
+                React.createElement("option", { value: "" }, "All statuses"),
+                ['submitted', 'finding_shop', 'accepted', 'on_the_way', 'arrived', 'in_progress', 'completed', 'cancelled', 'no_shop_available'].map(s => React.createElement("option", { key: s }, s))),
+            React.createElement("button", { className: "btn alt", onClick: reload }, "Refresh")),
+        !rows ? React.createElement(Loading, null) : React.createElement("table", null,
+            React.createElement("thead", null,
+                React.createElement("tr", null,
+                    React.createElement("th", null, "Booking"),
+                    React.createElement("th", null, "Customer"),
+                    React.createElement("th", null, "Vehicle"),
+                    React.createElement("th", null, "Status"),
+                    React.createElement("th", null, "Shop"),
+                    React.createElement("th", null, "Amount"),
+                    React.createElement("th", null, "Created"))),
+            React.createElement("tbody", null, rows.map(r => React.createElement("tr", { key: r.id },
+                React.createElement("td", null,
+                    React.createElement("b", null, r.booking_id)),
+                React.createElement("td", null,
+                    r.customer_name,
+                    React.createElement("br", null),
+                    r.customer_phone),
+                React.createElement("td", null, r.vehicle_type),
+                React.createElement("td", null,
+                    React.createElement("span", { className: "tag" }, r.status.replaceAll('_', ' '))),
+                React.createElement("td", null, r.shops?.name || (['submitted', 'finding_shop', 'no_shop_available'].includes(r.status)
+                    ? React.createElement("select", { defaultValue: "", onChange: e => assign(r.id, e.target.value) },
+                        React.createElement("option", { value: "" }, "Assign\u2026"),
+                        shops?.map(s => React.createElement("option", { key: s.id, value: s.id }, s.name))) : '-')),
+                React.createElement("td", null, r.final_amount ? inr(r.final_amount) : '-'),
+                React.createElement("td", null, when(r.created_at)))))));
+}
+// ───────── PAYMENTS, COMMISSIONS, REFUNDS ─────────
+function Payments() {
+    const [f, setF] = useState('pending');
+    const [rows, reload] = useData(async () => (await sb.from('payments').select('*, shops(name), repair_requests(booking_id)').eq('status', f).order('created_at', { ascending: false }).limit(100)).data || [], [f]);
+    const [dues] = useData(async () => {
+        const { data } = await sb.from('platform_commissions').select('shop_id,commission_amount,paid_amount,shops(name)').in('status', ['due', 'partial']);
+        const m = {};
+        (data || []).forEach(c => { const n = c.shops?.name || '?'; m[n] = (m[n] || 0) + (+c.commission_amount - +c.paid_amount); });
+        return Object.entries(m).sort((a, b) => b[1] - a[1]);
+    });
+    const setStatus = (id, status) => act(sb.from('payments').update({ status }).eq('id', id), reload);
+    return React.createElement(React.Fragment, null,
+        React.createElement("div", { className: "row" }, ['pending', 'verified', 'failed', 'refunded', 'disputed'].map(s => React.createElement("button", { key: s, className: 'btn' + (s === f ? '' : ' alt'), onClick: () => setF(s) }, s))),
+        !rows ? React.createElement(Loading, null) : React.createElement("table", null,
+            React.createElement("thead", null,
+                React.createElement("tr", null,
+                    React.createElement("th", null, "Reference"),
+                    React.createElement("th", null, "From"),
+                    React.createElement("th", null, "Amount"),
+                    React.createElement("th", null, "Method"),
+                    React.createElement("th", null, "Date"),
+                    React.createElement("th", null))),
+            React.createElement("tbody", null, rows.map(p => React.createElement("tr", { key: p.id },
+                React.createElement("td", null,
+                    React.createElement("b", null, p.reference)),
+                React.createElement("td", null, p.payer_type === 'shop' ? 'Shop: ' + (p.shops?.name || '') : 'Customer · ' + (p.repair_requests?.booking_id || '')),
+                React.createElement("td", null, inr(p.amount)),
+                React.createElement("td", null, p.method),
+                React.createElement("td", null, when(p.created_at)),
+                React.createElement("td", null,
+                    p.proof_url && React.createElement("button", { className: "btn alt", onClick: () => openFile('payment-proofs', p.proof_url) }, "Proof"),
+                    p.status === 'pending' && React.createElement(React.Fragment, null,
+                        React.createElement("button", { className: "btn", onClick: () => act(sb.rpc('verify_payment', { p_payment: p.id }), reload) }, "Verify"),
+                        React.createElement("button", { className: "btn alt", onClick: () => setStatus(p.id, 'failed') }, "Reject")),
+                    p.status === 'verified' && React.createElement(React.Fragment, null,
+                        React.createElement("button", { className: "btn alt", onClick: () => confirm('Mark as refunded?') && setStatus(p.id, 'refunded') }, "Refund"),
+                        React.createElement("button", { className: "btn alt", onClick: () => setStatus(p.id, 'disputed') }, "Dispute")),
+                    p.status === 'disputed' && React.createElement("button", { className: "btn", onClick: () => setStatus(p.id, 'verified') }, "Resolve")))))),
+        React.createElement("h3", null, "Commission outstanding by shop"),
+        React.createElement("table", null,
+            React.createElement("tbody", null, (dues || []).map(([n, v]) => React.createElement("tr", { key: n },
+                React.createElement("td", null, n),
+                React.createElement("td", null, inr(v)))))));
+}
+// ───────── CUSTOMERS ─────────
+function Customers() {
+    const [rows, reload] = useData(async () => (await sb.from('customers').select('*').order('created_at', { ascending: false }).limit(200)).data || []);
+    return !rows ? React.createElement(Loading, null) : React.createElement("table", null,
+        React.createElement("thead", null,
+            React.createElement("tr", null,
+                React.createElement("th", null, "Name"),
+                React.createElement("th", null, "Phone"),
+                React.createElement("th", null, "Joined"),
+                React.createElement("th", null, "Status"),
+                React.createElement("th", null))),
+        React.createElement("tbody", null, rows.map(c => React.createElement("tr", { key: c.id },
+            React.createElement("td", null, c.full_name),
+            React.createElement("td", null, c.phone),
+            React.createElement("td", null, when(c.created_at)),
+            React.createElement("td", null,
+                React.createElement("span", { className: "tag" }, c.status)),
+            React.createElement("td", null,
+                React.createElement("button", { className: "btn alt", onClick: () => act(sb.from('customers').update({ status: c.status === 'active' ? 'suspended' : 'active' }).eq('id', c.id), reload) }, c.status === 'active' ? 'Suspend' : 'Reactivate'))))));
+}
+// ───────── COMPLAINTS / REFUND REQUESTS ─────────
+function Complaints() {
+    const [f, setF] = useState('open');
+    const [rows, reload] = useData(async () => (await sb.from('complaints').select('*, repair_requests(booking_id)').eq('status', f).order('created_at', { ascending: false })).data || [], [f]);
+    const [notes, setNotes] = useState({});
+    return React.createElement(React.Fragment, null,
+        React.createElement("div", { className: "row" }, ['open', 'resolved', 'rejected'].map(s => React.createElement("button", { key: s, className: 'btn' + (s === f ? '' : ' alt'), onClick: () => setF(s) }, s))),
+        !rows ? React.createElement(Loading, null) : rows.map(c => React.createElement("div", { className: "card", key: c.id, style: { marginBottom: 12 } },
+            React.createElement("span", { className: "tag" }, c.kind),
+            " ",
+            React.createElement("span", { className: "err" },
+                c.repair_requests?.booking_id || 'no booking',
+                " \u00B7 ",
+                when(c.created_at)),
+            React.createElement("p", null, c.message),
+            c.status === 'open' ? React.createElement("div", { className: "row" },
+                React.createElement("input", { style: { flex: 1 }, placeholder: "Reply / note to user", value: notes[c.id] || '', onChange: e => setNotes({ ...notes, [c.id]: e.target.value }) }),
+                React.createElement("button", { className: "btn", onClick: () => act(sb.from('complaints').update({ status: 'resolved', admin_note: notes[c.id] || null }).eq('id', c.id), reload) }, "Resolve"),
+                React.createElement("button", { className: "btn alt", onClick: () => act(sb.from('complaints').update({ status: 'rejected', admin_note: notes[c.id] || null }).eq('id', c.id), reload) }, "Reject"))
+                : React.createElement("p", { className: "err" },
+                    "Note: ",
+                    c.admin_note || '-'))),
+        rows?.length === 0 && React.createElement("p", { className: "err" }, "Nothing here."));
+}
+// ───────── SETTINGS: commission, assignment, platform UPI ─────────
+const LABELS = { commission_pct: 'Platform commission (%)', offer_timeout_seconds: 'Shop response time (seconds)', offer_batch_size: 'Shops offered per round',
+    max_search_radius_m: 'Max search radius (metres)', max_active_jobs: 'Max active jobs per shop' };
+function Settings() {
+    const [s, reload] = useData(async () => Object.fromEntries(((await sb.from('app_settings').select('*')).data || []).map(r => [r.key, r.value])), [], 0);
+    const [vals, setVals] = useState({}), [upi, setUpi] = useState(null);
+    useEffect(() => { if (s) {
+        setVals(Object.fromEntries(Object.keys(LABELS).map(k => [k, s[k]])));
+        setUpi(s.platform_upi || { upi_id: '', name: 'PunctureConnect' });
+    } }, [s]);
+    const save = async () => {
+        const rows = [...Object.entries(vals).map(([key, v]) => ({ key, value: Number(v) })), { key: 'platform_upi', value: upi }];
+        const { error } = await sb.from('app_settings').upsert(rows);
+        error ? alert(error.message) : (alert('Saved'), reload());
+    };
+    if (!s || !upi)
+        return React.createElement(Loading, null);
+    return React.createElement("div", { style: { maxWidth: 480 } },
+        Object.entries(LABELS).map(([k, l]) => React.createElement("div", { className: "row", key: k },
+            React.createElement("label", { style: { flex: 1 } }, l),
+            React.createElement("input", { style: { width: 120 }, type: "number", value: vals[k] ?? '', onChange: e => setVals({ ...vals, [k]: e.target.value }) }))),
+        React.createElement("h3", null, "Platform UPI account (shops pay commission here)"),
+        React.createElement("div", { className: "row" },
+            React.createElement("input", { style: { flex: 1 }, placeholder: "UPI ID", value: upi.upi_id, onChange: e => setUpi({ ...upi, upi_id: e.target.value }) })),
+        React.createElement("div", { className: "row" },
+            React.createElement("input", { style: { flex: 1 }, placeholder: "Display name", value: upi.name, onChange: e => setUpi({ ...upi, name: e.target.value }) })),
+        React.createElement("button", { className: "btn", onClick: save }, "SAVE SETTINGS"));
+}
+const TABS = { Overview, Shops, Requests, Payments, Customers, Complaints, Settings };
+function Setup() {
+    const [u, setU] = useState(''), [k, setK] = useState('');
+    const save = () => {
+        if (!/^https:\/\/.+/.test(u.trim()) || k.trim().length < 20)
+            return alert('Enter the https:// project URL and the anon public key');
+        localStorage.setItem('pc_url', u.trim().replace(/\/$/, ''));
+        localStorage.setItem('pc_key', k.trim());
+        location.reload();
+    };
+    return React.createElement("div", { className: "login" },
+        React.createElement("h2", null, "Connect to Supabase"),
+        React.createElement("input", { placeholder: "Project URL (https://xxxx.supabase.co)", value: u, onChange: e => setU(e.target.value) }),
+        React.createElement("input", { placeholder: "anon public key", value: k, onChange: e => setK(e.target.value) }),
+        React.createElement("button", { className: "btn", onClick: save }, "SAVE"),
+        React.createElement("div", { className: "err" }, "Saved on this device only. Use the anon public key, never the service_role key."));
+}
+function App() {
+    const [state, setState] = useState('loading');
+    const [tab, setTab] = useState('Overview');
+    const [email, setEmail] = useState(''), [pw, setPw] = useState(''), [err, setErr] = useState('');
+    async function check() {
+        const { data: { session } } = await sb.auth.getSession();
+        if (!session)
+            return setState('out');
+        const { data } = await sb.from('admin_users').select('id').maybeSingle();
+        setState(data ? 'ok' : 'denied');
+    }
+    useEffect(() => {
+        check();
+        const { data } = sb.auth.onAuthStateChange(() => check());
+        return () => data.subscription.unsubscribe();
+    }, []);
+    async function login(e) {
+        e.preventDefault();
+        setErr('');
+        const { error } = await sb.auth.signInWithPassword({ email, password: pw });
+        if (error)
+            setErr(error.message);
+    }
+    if (state === 'loading')
+        return React.createElement("div", { className: "login" }, "Loading\u2026");
+    if (state !== 'ok')
+        return (React.createElement("form", { className: "login", onSubmit: login },
+            React.createElement("h2", null, "PunctureConnect Admin"),
+            state === 'denied' && React.createElement("div", { className: "err" },
+                "This account is not an admin. ",
+                React.createElement("a", { href: "#", onClick: () => sb.auth.signOut() }, "Sign out")),
+            React.createElement("input", { placeholder: "Email", type: "email", value: email, onChange: e => setEmail(e.target.value) }),
+            React.createElement("input", { placeholder: "Password", type: "password", value: pw, onChange: e => setPw(e.target.value) }),
+            React.createElement("button", { className: "btn" }, "SIGN IN"),
+            err && React.createElement("div", { className: "err" }, err),
+            React.createElement("a", { href: "#", className: "err", onClick: () => { localStorage.removeItem('pc_url'); localStorage.removeItem('pc_key'); location.reload(); } }, "Change Supabase project")));
+    const Tab = TABS[tab];
+    return (React.createElement("div", { className: "shell" },
+        React.createElement("nav", { className: "side" },
+            React.createElement("h1", null, "PunctureConnect"),
+            Object.keys(TABS).map(t => React.createElement("button", { key: t, className: t === tab ? 'on' : '', onClick: () => setTab(t) }, t)),
+            React.createElement("button", { onClick: () => sb.auth.signOut() }, "Sign out")),
+        React.createElement("main", { className: "main" },
+            React.createElement("h2", null, tab),
+            React.createElement(Tab, null))));
+}
+ReactDOM.createRoot(document.getElementById('root')).render(SUPABASE_URL ? React.createElement(App, null) : React.createElement(Setup, null));
+
+}
+loadScript(["https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js","https://unpkg.com/react@18.3.1/umd/react.production.min.js"])
+  .then(function () { return loadScript(["https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js","https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"]); })
+  .then(function () { return loadScript(["https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js","https://unpkg.com/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"]); })
+  .then(startApp)
+  .catch(function (e) { showError(e.message); });
+</script>
+</body></html>
