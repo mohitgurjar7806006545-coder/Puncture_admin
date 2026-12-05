@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin site check</title>
+<style>body{font-family:system-ui,sans-serif;padding:20px;max-width:560px;margin:auto}li{margin:10px 0;word-break:break-all}.ok{color:#0a7a2f;font-weight:700}.bad{color:#b00020;font-weight:700}</style>
+</head><body>
+<h2>Admin site check</h2>
+<p>Wait about 10 seconds. Every line should say OK. Send a screenshot of this page.</p>
+<ul id="out"></ul>
+<script>
+var out = document.getElementById('out');
+function line(label, ok, extra) {
+  var li = document.createElement('li');
+  li.innerHTML = '<span class="' + (ok ? 'ok' : 'bad') + '">' + (ok ? 'OK' : 'FAILED') + '</span> ' + label + (extra ? '<br><small>' + extra + '</small>' : '');
+  out.appendChild(li);
+}
+function test(url) {
+  var t0 = Date.now();
+  var ctl = new AbortController(); var timer = setTimeout(function () { ctl.abort(); }, 10000);
+  return fetch(url, { signal: ctl.signal, cache: 'no-store' }).then(function (r) {
+    clearTimeout(timer); line(url, r.ok, 'status ' + r.status + ', ' + (Date.now() - t0) + ' ms');
+  }).catch(function (e) { clearTimeout(timer); line(url, false, String(e.message || e)); });
+}
+// 1) is the NEW index.html the one being served?
+fetch('index.html?check=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
+  line('index.html on your site is the NEW version', t.indexOf('showError') > -1, t.indexOf('showError') > -1 ? '' : 'Still the old file. Re-upload index.html and wait 2 minutes.');
+}).catch(function (e) { line('index.html could not be read', false, String(e)); });
+// 2) can this phone download the libraries?
+['https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js',
+ 'https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js',
+ 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js',
+ 'https://unpkg.com/react@18.3.1/umd/react.production.min.js'].forEach(test);
+</script></body></html>
